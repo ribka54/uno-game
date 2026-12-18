@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>UNO онлайн</title>
+<style>
+  body { font-family: sans-serif; background: #1a4d2e; color: white; margin: 0; padding: 20px; }
+  .card {
+    display: inline-block; width: 70px; height: 100px; margin: 5px;
+    border-radius: 8px; background: white; color: black; text-align: center;
+    line-height: 100px; font-size: 28px; font-weight: bold; cursor: pointer;
+    border: 3px solid transparent; box-shadow: 2px 2px 5px rgba(0,0,0,0.5);
+  }
+  .card.red{color:#d00}.card.blue{color:#00d}.card.green{color:#0a0}.card.yellow{color:#c90}
+  .card.wild{background:linear-gradient(45deg,#d00,#00d,#0a0,#c90);color:#fff}
+  .card.playable{border-color:gold}
+  .card:hover{transform:translateY(-10px)}
+  #game{display:none}
+  .player{margin:10px 0;padding:10px;background:rgba(0,0,0,0.3);border-radius:8px}
+  .player.active{background:rgba(255,215,0,0.3);border:2px solid gold}
+  #topCard{font-size:40px;width:100px;height:140px;line-height:140px}
+  button{padding:10px 20px;font-size:16px;cursor:pointer;margin:5px}
+  #log{background:rgba(0,0,0,0.5);padding:10px;border-radius:8px;min-height:30px}
+  #colorPicker{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+    background:#222;padding:20px;border-radius:12px;z-index:10}
+  #colorPicker .cbtn{width:60px;height:60px;border:none;border-radius:8px;cursor:pointer;margin:5px}
+</style>
+</head>
+<body>
+<div id="lobby">
+  <h1>UNO онлайн</h1>
+  <input id="roomInput" placeholder="Код комнаты" value="room1">
+  <input id="nameInput" placeholder="Твоё имя" value="Игрок">
+  <button onclick="join()">Войти</button>
+  <div id="playersList"></div>
+  <button id="startBtn" style="display:none" onclick="startGame()">Начать игру</button>
+</div>
+<div id="game">
+  <div id="log"></div>
+  <h3>Сброс (активный цвет: <span id="activeColor">-</span>):</h3>
+  <div id="topCard" class="card"></div>
+  <button onclick="drawCard()">Взять карту (<span id="deckCount">0</span>)</button>
+  <h3>Игроки:</h3><div id="players"></div>
+  <h3>Твои карты:</h3><div id="hand"></div>
+</div>
+<div id="colorPicker">
+  <h3>Выбери цвет:</h3>
+  <button class="cbtn" style="background:#d00" onclick="pickColor('red')"></button>
+  <button class="cbtn" style="background:#00d" onclick="pickColor('blue')"></button>
+  <button class="cbtn" style="background:#0a0" onclick="pickColor('green')"></button>
+  <button class="cbtn" style="background:#c90" onclick="pickColor('yellow')"></button>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io({ transports: ['polling'] });
+let myIndex = -1, pendingWild = -1, state = null;
+const SYM = { skip:'⊘', reverse:'⇄', draw2:'+2', wild:'W', draw4:'+4' };
+function label(c){ return c.action ? SYM[c.action] : c.num; }
+function canPlay(card, top, active){
+  if(card.color==='wild') return true;
+  if(card.color===active) return true;
+  if(top.color!=='wild'){
+    if(card.num!=null && top.num!=null && card.num===top.num) return true;
+    if(card.action && card.action===top.action) return true;
+  }
+  return false;
+}
+function join(){ socket.emit('join',{roomId:roomInput.value,name:nameInput.value}); }
+socket.on('lobby', p=>{ playersList.innerHTML='<h3>Игроки:</h3>'+p.map(x=>'• '+x).join('<br>'); });
+socket.on('canStart', ()=>{ startBtn.style.display='inline-block'; });
+socket.on('error', m=>alert('Ошибка: '+m));
+function startGame(){ socket.emit('start'); }
+socket.on('state', s=>{
+  state = s; myIndex = s.myIndex;
+  lobby.style.display='none'; game.style.display='block';
+  const top=s.topCard, dispColor=top.color==='wild'?s.activeColor:top.color;
+  topCard.textContent=label(top);
+  topCard.className='card '+(top.color==='wild'?'wild':dispColor);
+  activeColor.textContent=s.activeColor;
+  deckCount.textContent=s.deckCount;
+  players.innerHTML=s.players.map((p,i)=>
+    `<div class="player ${i===s.currentTurn?'active':''}">${p.name}: ${p.handCount} карт ${i===s.currentTurn?'← ХОД':''}</div>`).join('');
+  const isMyTurn=s.currentTurn===myIndex;
+  hand.innerHTML=s.myHand.map((c,i)=>{
+    const ok=isMyTurn&&canPlay(c,top,s.activeColor);
+    return `<div class="card ${c.color==='wild'?'wild':c.color} ${ok?'playable':''}" onclick="playCard(${i})">${label(c)}</div>`;
+  }).join('');
+});
+function playCard(i){
+  const c=state.myHand[i];
+  if(c.color==='wild'){ pendingWild=i; colorPicker.style.display='block'; }
+  else socket.emit('play',{cardIndex:i});
+}
+function pickColor(col){ colorPicker.style.display='none'; socket.emit('play',{cardIndex:pendingWild,newColor:col}); }
+function drawCard(){ socket.emit('draw'); }
+socket.on('gameOver', d=>{ alert('Победил: '+d.winner+'!'); location.reload(); });
+</script>
+</body>
+</html>
